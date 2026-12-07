@@ -1,0 +1,19 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"   # only reachable from this computer
+    environment:
+      - GENERIC_TIMEZONE=${TZ:-UTC}   # set TZ in .env, e.g. TZ=Africa/Casablanca
+      - TZ=${TZ:-UTC}
+      - WEBHOOK_URL=http://localhost:5678/
+      - N8N_RUNNERS_ENABLED=true
+      - N8N_CONCURRENCY_PRODUCTION_LIMIT=1   # one run at a time, so two triggers never write the sheet at once
+    volumes:
+      - n8n_data:/home/node/.n8n
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets n8n reach Ollama on your PC
+
+volumes:
+  n8n_data:

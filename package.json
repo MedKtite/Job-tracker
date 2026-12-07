@@ -1,0 +1,9 @@
+{
+  "name": "job-application-tracker",
+  "private": true,
+  "description": "n8n workflows that track job applications and replies from Gmail into Google Sheets",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node test/run-tests.js && node build.js && node test/simulate-workflows.js"
+  }
+}

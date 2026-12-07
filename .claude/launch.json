@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "extension-preview", "runtimeExecutable": "node", "runtimeArgs": ["preview/serve.js"], "port": 8765 }
+  ]
+}

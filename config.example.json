@@ -1,0 +1,10 @@
+{
+  "sheetUrl": "PASTE_YOUR_GOOGLE_SHEET_URL_HERE",
+  "sheetTab": "Applications",
+  "llmUrl": "https://api.openai.com/v1/chat/completions",
+  "llmModel": "gpt-4o-mini",
+  "ghostDays": 14,
+  "pollMinutes": 5,
+  "n8nBaseUrl": "http://localhost:5678",
+  "captureSecret": "CHANGE_ME"
+}

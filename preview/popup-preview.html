@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../extension/style.css">
+</head>
+<script>
+const store={history:[{company:"Majorel",role:"Développeur Full Stack Junior",url:"https://ma.indeed.com/a",at:new Date(Date.now()-3*3600e3).toISOString()},{company:"Medeclipse",role:"Développeur Full-Stack",url:"https://ma.indeed.com/b",at:new Date(Date.now()-2*86400e3).toISOString()}],webhookUrl:"http://localhost:5678/webhook/job-capture",token:"x",sheetUrl:"https://docs.google.com"};
+window.chrome={runtime:{getURL:p=>"https://www.google.com/s2/favicons?domain=linkedin.com#"+p,openOptionsPage(){}},storage:{local:{get:async k=>store,set:async o=>Object.assign(store,o)}},
+tabs:{query:async()=>[{id:1,url:"https://www.linkedin.com/jobs/view/4012345",title:"Frontend Engineer | Capgemini | LinkedIn"}],create(){}},
+scripting:{executeScript:async()=>[{result:{company:"Capgemini",role:"Frontend Engineer (React)",location:"Casablanca, Morocco",work_mode:"hybrid",url:"https://www.linkedin.com/jobs/view/4012345"}}]}};
+window.fetch=async()=>({ok:true,text:async()=>"ok"});
+</script>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="../extension/icons/icon-32.png" alt="" width="22" height="22">
+      <span>Job Tracker</span>
+    </div>
+    <div class="top-actions">
+      <span class="conn" id="conn" title="Checking n8n…"><i></i><b>Checking</b></span>
+      <button class="icon-btn" id="openSheet" title="Open your sheet" hidden>
+        <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/></svg>
+      </button>
+      <button class="icon-btn" id="opts" title="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Form view -->
+  <main id="formView">
+    <div class="banner" id="already" hidden>
+      <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      <span>You already saved this job on <b id="alreadyDate"></b>.</span>
+    </div>
+
+    <form id="f" autocomplete="off" novalidate>
+      <section class="card job">
+        <div class="site">
+          <img id="favicon" alt="" width="16" height="16">
+          <span id="host">—</span>
+          <span class="detected" id="detected" hidden>Auto-detected</span>
+        </div>
+        <input class="company" name="company" placeholder="Company name" required aria-label="Company">
+        <input class="role" name="role" placeholder="Job title" aria-label="Role">
+      </section>
+
+      <label class="field">
+        <span class="lbl">Location</span>
+        <span class="input-icon">
+          <svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+          <input name="location" placeholder="City, country">
+        </span>
+      </label>
+
+      <div class="field">
+        <span class="lbl">Work mode</span>
+        <div class="seg" role="radiogroup" aria-label="Work mode">
+          <label><input type="radio" name="work_mode" value="remote"><span>Remote</span></label>
+          <label><input type="radio" name="work_mode" value="hybrid"><span>Hybrid</span></label>
+          <label><input type="radio" name="work_mode" value="on-site"><span>On-site</span></label>
+        </div>
+      </div>
+
+      <label class="field">
+        <span class="lbl">Contact email <em>optional</em></span>
+        <span class="input-icon">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+          <input name="contact_email" type="email" placeholder="recruiter@company.com">
+        </span>
+      </label>
+
+      <label class="field">
+        <span class="lbl">Notes <em>optional</em></span>
+        <textarea name="notes" rows="2" placeholder="Referral, salary range, cover letter version…"></textarea>
+      </label>
+
+      <details class="more">
+        <summary>Job link</summary>
+        <input name="url" placeholder="https://…">
+      </details>
+
+      <button class="primary" id="save" type="submit">
+        <span class="btn-label">Save application</span>
+        <kbd>Ctrl ↵</kbd>
+      </button>
+      <p class="msg" id="msg" role="status"></p>
+    </form>
+  </main>
+
+  <!-- Success view -->
+  <main id="doneView" hidden>
+    <div class="done">
+      <div class="check"><svg viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg></div>
+      <h2>Application tracked</h2>
+      <p id="doneText"></p>
+      <p class="hint">Replies from this company will update the row automatically.</p>
+      <div class="row">
+        <button class="secondary" id="doneSheet">Open sheet</button>
+        <button class="primary" id="doneClose">Done</button>
+      </div>
+    </div>
+  </main>
+
+  <footer id="recentWrap" hidden>
+    <div class="recent-title">Recently saved</div>
+    <ul id="recent"></ul>
+  </footer>
+
+  <script src="../extension/extract.js"></script>
+  <script src="../extension/popup.js"></script>
+</body>
+</html>
