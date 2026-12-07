@@ -1,5 +1,9 @@
 # Job Application Tracker (n8n + Gmail + Google Sheets)
 
+![Node.js](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![n8n](https://img.shields.io/badge/n8n-workflows-EA4B71?logo=n8n&logoColor=white)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
 Tracks every job application automatically, and whether and when companies reply.
 
 - **Applications are saved automatically** from confirmation emails (LinkedIn Easy Apply, Indeed, Workday, Greenhouse, Lever...) and from applications you **send by email** (your Sent folder).
@@ -116,3 +120,19 @@ With a cloud AI, the subject and first 3000 characters of job-related emails are
 
 - One row per company: a second application to the same company updates the existing row.
 - Past applications (before activation) are not imported.
+
+## Project structure
+
+| Path | What it is |
+|---|---|
+| `src/lib.js` | All the logic: email filtering, AI parsing, matching, ghost detection |
+| `build.js` | Generates the n8n workflows, bookmarklet and extension defaults from `src/lib.js` + `config.json` |
+| `extension/` | Chrome extension to save a job page in one click |
+| `test/` | Unit tests and a simulation of the generated workflows (`npm test`) |
+| `deploy/` | Production setup on a VPS (Docker Compose + Caddy for HTTPS), see `deploy/DEPLOY.md` |
+
+Generated files (`workflows/`, `bookmarklet.txt`, `extension/defaults.json`) and `config.json` contain your secret and are not committed.
+
+## License
+
+[MIT](LICENSE)
