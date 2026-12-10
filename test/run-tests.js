@@ -290,4 +290,53 @@ test('rejects a wrong token', () => {
   assert.throws(() => L.captureToUpdate({ token: 'bad' }, 's', new Date()));
 });
 
+console.log('job search');
+const JS = {
+  status: 'OK',
+  data: [
+    { job_id: 'a1', job_title: 'Développeur Full Stack', employer_name: 'Capgemini', job_publisher: 'LinkedIn', job_apply_link: 'https://www.linkedin.com/jobs/view/1', job_city: 'Casablanca', job_country: 'MA', job_is_remote: false, job_description: 'Poste en mode hybride, React Node', job_posted_at_datetime_utc: '2026-12-07T08:00:00.000Z' },
+    { job_id: 'b2', job_title: 'Data Engineer', employer_name: 'Hooli', job_publisher: 'Glassdoor', job_apply_link: 'https://glassdoor.com/x', apply_options: [{ publisher: 'Indeed', apply_link: 'https://ma.indeed.com/viewjob?jk=2' }], job_is_remote: true },
+    { job_id: 'c3', job_title: 'Chef', employer_name: 'Resto', job_publisher: 'Company site', job_apply_link: 'https://resto.ma/jobs' },
+  ],
+};
+test('JSearch: keeps LinkedIn/Indeed jobs and their link', () => {
+  const jobs = L.jobsFromJSearch(JS, ['LinkedIn', 'Indeed']);
+  assert.equal(jobs.length, 2);
+  assert.equal(jobs[0].work_mode, 'hybrid');
+  assert.equal(jobs[0].location, 'Casablanca, MA');
+  assert.equal(jobs[1].publisher, 'Indeed');
+  assert.equal(jobs[1].url, 'https://ma.indeed.com/viewjob?jk=2');
+  assert.equal(jobs[1].work_mode, 'remote');
+  assert.equal(L.jobsFromJSearch(JS, []).length, 3);
+  assert.throws(() => L.jobsFromJSearch({ status: 'ERROR', error: { message: 'quota' } }, []));
+});
+test('JSearch: skips jobs already seen (id or title+company)', () => {
+  const jobs = L.jobsFromJSearch(JS, []);
+  const fresh = L.newJobs(jobs.concat(jobs), [{ job_id: 'a1' }, { title: 'DATA engineer', company: 'Hooli' }]);
+  assert.deepEqual(fresh.map((j) => j.job_id), ['c3']);
+});
+test('JSearch: rotates queries, one per run', () => {
+  const q = ['a', 'b'];
+  const day = Date.UTC(2026, 11, 7);
+  const got = [7, 12, 17].map((h) => L.pickQuery(q, new Date(day + h * 3600e3), 3));
+  const next = L.pickQuery(q, new Date(day + 86400e3 + 7 * 3600e3), 3);
+  assert.deepEqual(got.concat(next), ['a', 'b', 'a', 'b']);
+});
+test('AI scores filter jobs; a failed AI call still sends everything', () => {
+  const jobs = L.jobsFromJSearch(JS, []);
+  const s = L.applyScores(jobs, { choices: [{ message: { content: '```json\n{"scores":[{"i":0,"score":9,"reason":"React/Node"},{"i":1,"score":3},{"i":2,"score":0}]}\n```' } }] }, 6);
+  assert.deepEqual(s.map((j) => j.notify), [true, false, false]);
+  assert.equal(s[0].reason, 'React/Node');
+  assert.ok(L.applyScores(jobs, { error: 'rate limit' }, 6).every((j) => j.notify && j.score === ''));
+});
+test('Telegram text escapes HTML and the sheet row has every column', () => {
+  const [j] = L.applyScores([{ ...L.jobsFromJSearch(JS, [])[0], title: 'Dev <C#> & co' }], { choices: [{ message: { content: '{"scores":[{"i":0,"score":8}]}' } }] }, 6);
+  const t = L.telegramText(j);
+  assert.match(t, /Dev &lt;C#&gt; &amp; co/);
+  assert.match(t, /Match 8\/10/);
+  const row = L.jobRow(j, new Date('2026-12-07T10:00:00Z'));
+  assert.deepEqual(Object.keys(row), L.JOB_COLUMNS);
+  assert.equal(row.notified, 'yes');
+});
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

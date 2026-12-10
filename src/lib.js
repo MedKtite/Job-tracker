@@ -475,9 +475,126 @@ function captureToUpdate(query, secret, now) {
   };
 }
 
+// ---------- 7. job search (JSearch API) -> Telegram ----------
+
+const JOB_COLUMNS = ['job_id', 'title', 'company', 'location', 'work_mode', 'publisher', 'posted_at', 'url', 'score', 'reason', 'notified', 'found_at'];
+
+// One query per run, rotating through the list, so the monthly API usage
+// stays at (runs per day x 30) whatever the number of queries.
+function pickQuery(queries, now, runsPerDay) {
+  const list = (queries || []).filter(Boolean);
+  if (!list.length) throw new Error('No search query: set jobSearch.queries in config.json');
+  const d = now instanceof Date ? now : new Date(now);
+  const day = Math.floor(d.getTime() / 86400000);
+  const slot = Math.min(runsPerDay - 1, Math.floor((d.getUTCHours() * runsPerDay) / 24));
+  return list[(day * runsPerDay + slot) % list.length];
+}
+
+function jobKey(title, company) {
+  return `${normalizeCompany(company)}|${normalizeCompany(title)}`;
+}
+
+// JSearch response -> our job objects. publishers: e.g. ["LinkedIn","Indeed"]; empty = all.
+function jobsFromJSearch(resp, publishers) {
+  if (resp && resp.status && resp.status !== 'OK') throw new Error(`JSearch error: ${JSON.stringify(resp.error || resp.status).slice(0, 200)}`);
+  const want = (publishers || []).map((p) => p.toLowerCase());
+  const out = [];
+  for (const j of (resp && resp.data) || []) {
+    const options = [{ publisher: j.job_publisher, apply_link: j.job_apply_link }].concat(j.apply_options || []);
+    const match = want.length ? options.find((o) => o && o.publisher && want.some((w) => o.publisher.toLowerCase().includes(w))) : options[0];
+    if (!match) continue;
+    const loc = j.job_location || [j.job_city, j.job_state, j.job_country].filter(Boolean).join(', ');
+    let mode = j.job_is_remote ? 'remote' : '';
+    if (!mode) mode = normalizeWorkMode(`${j.job_title || ''} ${String(j.job_description || '').slice(0, 1500)}`.match(/hybrid|hybride|t[ée]l[ée]travail|remote/i) || '');
+    out.push({
+      job_id: String(j.job_id || ''),
+      title: String(j.job_title || '').trim(),
+      company: String(j.employer_name || '').trim(),
+      location: loc,
+      work_mode: mode,
+      publisher: match.publisher || '',
+      posted_at: j.job_posted_at_datetime_utc ? formatDate(j.job_posted_at_datetime_utc) : '',
+      url: match.apply_link || j.job_apply_link || j.job_google_link || '',
+      description: String(j.job_description || '').replace(/\s+/g, ' ').slice(0, 600),
+    });
+  }
+  return out;
+}
+
+// Drop jobs already in the "Jobs" sheet (same id, or same title + company) and duplicates in this batch.
+function newJobs(found, seenRows) {
+  const ids = new Set();
+  const keys = new Set();
+  for (const r of seenRows || []) {
+    if (!r) continue;
+    if (r.job_id) ids.add(String(r.job_id));
+    if (r.title || r.company) keys.add(jobKey(r.title, r.company));
+  }
+  const out = [];
+  for (const j of found) {
+    const k = jobKey(j.title, j.company);
+    if ((j.job_id && ids.has(j.job_id)) || keys.has(k)) continue;
+    ids.add(j.job_id);
+    keys.add(k);
+    out.push(j);
+  }
+  return out;
+}
+
+function buildScoreBody(jobs, profile, model) {
+  const list = jobs.map((j, i) => `#${i} ${j.title} | ${j.company} | ${j.location} | ${j.work_mode || '?'}\n${j.description}`).join('\n\n');
+  return {
+    model,
+    temperature: 0,
+    messages: [
+      { role: 'system', content: 'You rate job offers for a candidate. Answer with JSON only: {"scores":[{"i":0,"score":7,"reason":"max 12 words"}]}. score: 0 = irrelevant, 10 = perfect match. Same language as the candidate profile.' },
+      { role: 'user', content: `Candidate profile:\n${profile}\n\nJobs:\n${list}` },
+    ],
+  };
+}
+
+// Adds score/reason to each job. If the AI failed, jobs keep score '' and are still sent.
+function applyScores(jobs, llmResp, minScore) {
+  let scores = [];
+  try {
+    const content = llmResp && llmResp.choices && llmResp.choices[0].message.content;
+    const m = String(content || '').match(/\{[\s\S]*\}/);
+    scores = (m ? JSON.parse(m[0]).scores : []) || [];
+  } catch (e) { scores = []; }
+  return jobs.map((j, i) => {
+    const s = scores.find((x) => Number(x.i) === i);
+    const score = s && s.score !== undefined && !isNaN(Number(s.score)) ? Math.max(0, Math.min(10, Math.round(Number(s.score)))) : '';
+    return { ...j, score: score === '' ? '' : String(score), reason: s && s.reason ? String(s.reason).slice(0, 120) : '', notify: score === '' || score >= minScore };
+  });
+}
+
+function escapeHtml(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Telegram message (parse_mode HTML)
+function telegramText(job) {
+  const mode = { remote: 'Remote', hybrid: 'Hybrid', 'on-site': 'On-site' }[job.work_mode] || '';
+  const lines = [`🆕 <b>${escapeHtml(job.title)}</b>`];
+  lines.push(`🏢 ${escapeHtml(job.company)}${job.location ? ` · 📍 ${escapeHtml(job.location)}` : ''}${mode ? ` · ${mode}` : ''}`);
+  if (job.score !== '' && job.score !== undefined) lines.push(`⭐ Match ${job.score}/10${job.reason ? `: ${escapeHtml(job.reason)}` : ''}`);
+  if (job.publisher || job.posted_at) lines.push(`🗓 ${escapeHtml([job.publisher, job.posted_at && `posted ${job.posted_at} UTC`].filter(Boolean).join(' · '))}`);
+  if (job.url) lines.push(`🔗 <a href="${escapeHtml(job.url)}">Open the offer</a>`);
+  return lines.join('\n');
+}
+
+function jobRow(job, now) {
+  const row = {};
+  for (const c of JOB_COLUMNS) row[c] = job[c] === undefined ? '' : String(job[c]);
+  row.notified = job.notify ? 'yes' : 'no (low score)';
+  row.found_at = formatDate(now);
+  return row;
+}
+
 // @export -- everything below is only for Node tests, not copied into n8n
 module.exports = {
   extractCompanyHint, companyFromCmpLink, chooseCompany, makeKey, contactEmail, normalizeWorkMode, SHEET_COLUMNS, normalizeCompany, formatDate, parseDate, daysBetween,
   readEmail, isJobCandidate, buildLlmBody, parseLlmResponse, toUpdate,
   mergeUpdates, findGhosted, captureToUpdate,
+  JOB_COLUMNS, pickQuery, jobsFromJSearch, newJobs, buildScoreBody, applyScores, telegramText, jobRow,
 };

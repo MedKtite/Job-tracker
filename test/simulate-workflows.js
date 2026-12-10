@@ -57,8 +57,26 @@ const rows3 = runCode(wf3, 'Merge Into Rows', j([{ key: 'acme', company: 'Acme',
 assert.equal(rows3[0].json.company, 'Hooli'); assert.match(rows3[0].json.key, /^J[0-9A-Z]{6}$/);
 assert.throws(() => runCode(wf3, 'Validate Capture', j([{ query: { token: 'wrong' } }]), {}));
 
+// --- workflow 4 ---
+const wf4 = load('4-job-search-telegram.json');
+const o4 = {};
+o4['Build Search'] = runCode(wf4, 'Build Search', j([{}]), o4);
+assert.ok(cfg.jobSearch.queries.includes(o4['Build Search'][0].json.query));
+o4['Search Jobs'] = j([{ status: 'OK', data: [
+  { job_id: 'x1', job_title: 'Full Stack Developer', employer_name: 'Acme', job_publisher: 'LinkedIn', job_apply_link: 'https://linkedin.com/jobs/view/1', job_city: 'Rabat' },
+  { job_id: 'x2', job_title: 'Seen Already', employer_name: 'Globex', job_publisher: 'Indeed', job_apply_link: 'https://indeed.com/2' },
+] }]);
+o4['Pick New Jobs'] = runCode(wf4, 'Pick New Jobs', j([{ job_id: 'x2', title: 'Seen Already', company: 'Globex' }]), o4);
+assert.equal(o4['Pick New Jobs'][0].json.jobs.length, 1);
+assert.equal(runCode(wf4, 'Pick New Jobs', j([{ job_id: 'x1' }, { job_id: 'x2' }]), o4).length, 0, 'nothing new -> stop');
+o4['Apply Scores'] = runCode(wf4, 'Apply Scores', j([{ choices: [{ message: { content: '{"scores":[{"i":0,"score":8,"reason":"good"}]}' } }] }]), o4);
+assert.equal(o4['Apply Scores'][0].json.notified, 'yes');
+const msgs = runCode(wf4, 'Messages to Send', j([{}]), o4);
+assert.match(msgs[0].json.text, /Full Stack Developer/);
+assert.equal(wf4.nodes.find((n) => n.name === 'Send to Telegram').parameters.chatId, String(cfg.jobSearch.telegramChatId));
+
 // --- structure checks ---
-for (const wf of [wf1, wf2, wf3]) {
+for (const wf of [wf1, wf2, wf3, wf4]) {
   const names = new Set(wf.nodes.map((n) => n.name));
   for (const [from, c] of Object.entries(wf.connections)) {
     assert.ok(names.has(from), `${wf.name}: connection from unknown node ${from}`);

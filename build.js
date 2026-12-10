@@ -157,6 +157,104 @@ return mergeUpdates(rows, updates).map((json) => ({ json }));`, [720, 0]),
   },
 ], link('Webhook', 'Validate Capture', 'Read Sheet', 'Merge Into Rows', 'Write Sheet', 'Respond'));
 
+// ---------- 4. Job search (JSearch) -> Telegram ----------
+const JS = {
+  queries: ['développeur full stack in Morocco'],
+  country: 'ma',
+  datePosted: 'today',
+  publishers: ['LinkedIn', 'Indeed'],
+  schedule: '0 8,13,18 * * *',
+  timezone: 'Africa/Casablanca',
+  profile: '',
+  minScore: 6,
+  maxPerRun: 10,
+  telegramChatId: 'PASTE_CHAT_ID',
+  ...(cfg.jobSearch || {}),
+};
+const runsPerDay = (String(JS.schedule).split(' ')[1] || '').split(',').length || 1;
+const W4 = 'job-search';
+const jobsSheet = (name, pos, extra) => ({
+  id: id(`${W4}/${name}`), name, type: 'n8n-nodes-base.googleSheets', typeVersion: 4.5, position: pos, ...extra.node,
+  parameters: {
+    documentId: sheetRef.documentId,
+    sheetName: { __rl: true, mode: 'name', value: 'Jobs' },
+    ...extra.params,
+  },
+});
+const wf4 = workflow('Job Tracker - Job Search to Telegram', [
+  {
+    id: id(`${W4}/Schedule`), name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2,
+    position: [0, 0], parameters: { rule: { interval: [{ field: 'cronExpression', expression: JS.schedule }] } },
+  },
+  code(W4, 'Build Search', `
+const QUERIES = ${JSON.stringify(JS.queries)};
+return [{ json: {
+  query: pickQuery(QUERIES, new Date(), ${runsPerDay}),
+  country: ${JSON.stringify(JS.country)},
+  date_posted: ${JSON.stringify(JS.datePosted)},
+} }];`, [220, 0]),
+  {
+    id: id(`${W4}/Search Jobs`), name: 'Search Jobs', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2,
+    position: [440, 0], retryOnFail: true, maxTries: 2, waitBetweenTries: 5000,
+    parameters: {
+      method: 'GET', url: 'https://jsearch.p.rapidapi.com/search',
+      authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
+      sendQuery: true, specifyQuery: 'keypair',
+      queryParameters: { parameters: [
+        { name: 'query', value: '={{ $json.query }}' },
+        { name: 'country', value: '={{ $json.country }}' },
+        { name: 'date_posted', value: '={{ $json.date_posted }}' },
+        { name: 'page', value: '1' },
+        { name: 'num_pages', value: '1' },
+      ] },
+      sendHeaders: true, specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'x-rapidapi-host', value: 'jsearch.p.rapidapi.com' }] },
+      options: { timeout: 60000 },
+    },
+  },
+  jobsSheet('Read Seen Jobs', [660, 0], { node: { alwaysOutputData: true, executeOnce: true }, params: { operation: 'read', options: {} } }),
+  code(W4, 'Pick New Jobs', `
+const found = jobsFromJSearch($('Search Jobs').first().json, ${JSON.stringify(JS.publishers)});
+const seen = $input.all().map((i) => i.json);
+const jobs = newJobs(found, seen).slice(0, ${Number(JS.maxPerRun)});
+if (!jobs.length) return [];
+const PROFILE = ${JSON.stringify(JS.profile)};
+return [{ json: { jobs, llmBody: buildScoreBody(jobs, PROFILE || 'No profile given: score every job 10.', ${JSON.stringify(cfg.llmModel)}) } }];`, [880, 0]),
+  {
+    id: id(`${W4}/Score with AI`), name: 'Score with AI', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2,
+    position: [1100, 0], retryOnFail: true, maxTries: 2, waitBetweenTries: 5000, onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST', url: cfg.llmUrl,
+      authentication: 'predefinedCredentialType', nodeCredentialType: 'openRouterApi',
+      sendBody: true, specifyBody: 'json', jsonBody: '={{ JSON.stringify($json.llmBody) }}',
+      options: { timeout: 90000 },
+    },
+  },
+  code(W4, 'Apply Scores', `
+const jobs = $('Pick New Jobs').first().json.jobs;
+const scored = applyScores(jobs, ${JS.profile ? '$input.first().json' : 'null'}, ${Number(JS.minScore)});
+return scored.map((j) => ({ json: jobRow(j, new Date()) }));`, [1320, 0]),
+  jobsSheet('Save Jobs', [1540, 0], { node: {}, params: {
+    operation: 'append',
+    columns: { mappingMode: 'autoMapInputData', value: {}, matchingColumns: [], schema: [] },
+    options: { cellFormat: 'RAW' },
+  } }),
+  code(W4, 'Messages to Send', `
+return $('Apply Scores').all()
+  .filter((i) => i.json.notified === 'yes')
+  .map((i) => ({ json: { text: telegramText(i.json) } }));`, [1760, 0]),
+  {
+    id: id(`${W4}/Send to Telegram`), name: 'Send to Telegram', type: 'n8n-nodes-base.telegram', typeVersion: 1.2,
+    position: [1980, 0], webhookId: id(`${W4}/telegram-webhook`),
+    parameters: {
+      chatId: String(JS.telegramChatId),
+      text: '={{ $json.text }}',
+      additionalFields: { appendAttribution: false, parse_mode: 'HTML', disable_web_page_preview: true },
+    },
+  },
+], link('Schedule', 'Build Search', 'Search Jobs', 'Read Seen Jobs', 'Pick New Jobs', 'Score with AI', 'Apply Scores', 'Save Jobs', 'Messages to Send', 'Send to Telegram'));
+wf4.settings.timezone = JS.timezone;
+
 // ---------- write files ----------
 const outDir = path.join(root, 'workflows');
 fs.mkdirSync(outDir, { recursive: true });
@@ -164,6 +262,7 @@ const files = {
   '1-gmail-tracker.json': wf1,
   '2-daily-ghost-check.json': wf2,
   '3-bookmarklet-capture.json': wf3,
+  '4-job-search-telegram.json': wf4,
 };
 for (const [file, wf] of Object.entries(files)) {
   fs.writeFileSync(path.join(outDir, file), JSON.stringify(wf, null, 2) + '\n');

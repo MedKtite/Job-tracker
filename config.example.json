@@ -6,5 +6,23 @@
   "ghostDays": 14,
   "pollMinutes": 5,
   "n8nBaseUrl": "http://localhost:5678",
-  "captureSecret": "CHANGE_ME"
+  "captureSecret": "CHANGE_ME",
+  "jobSearch": {
+    "queries": [
+      "développeur full stack in Morocco",
+      "full stack developer remote"
+    ],
+    "country": "ma",
+    "datePosted": "today",
+    "publishers": [
+      "LinkedIn",
+      "Indeed"
+    ],
+    "schedule": "0 8,13,18 * * *",
+    "timezone": "Africa/Casablanca",
+    "profile": "Describe yourself in 1-2 lines: role, level, skills, city, remote or not.",
+    "minScore": 6,
+    "maxPerRun": 10,
+    "telegramChatId": "PASTE_CHAT_ID"
+  }
 }
